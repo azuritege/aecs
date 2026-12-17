@@ -1,0 +1,283 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import { World, Types } from "../src/aecs.js";
+
+test("createEntity returns sequential ids", () => {
+	const world = new World(10);
+	assert.deepEqual(
+		[world.createEntity(), world.createEntity(), world.createEntity()],
+		[0, 1, 2],
+	);
+});
+
+test("createEntity throws when maxEntities is reached", () => {
+	const world = new World(2);
+	world.createEntity();
+	world.createEntity();
+	assert.throws(() => world.createEntity(), /Max entities reached/);
+});
+
+test("destroyed entity ids are recycled", () => {
+	const world = new World(10);
+	const a = world.createEntity();
+	world.createEntity();
+	world.destroyEntity(a);
+	assert.equal(world.createEntity(), a);
+});
+
+test("recycling frees capacity at the entity limit", () => {
+	const world = new World(1);
+	const e = world.createEntity();
+	world.destroyEntity(e);
+	assert.equal(world.createEntity(), e);
+});
+
+test("destroyEntity clears all component bits", () => {
+	const world = new World(10);
+	const A = world.registerComponent({ x: Types.f32 });
+	const B = world.registerComponent({ y: Types.f32 });
+	const e = world.createEntity();
+	world.addComponent(e, A);
+	world.addComponent(e, B);
+	world.destroyEntity(e);
+	assert.equal(world.hasComponent(e, A), false);
+	assert.equal(world.hasComponent(e, B), false);
+});
+
+test("destroyEntity clears ref fields", () => {
+	const world = new World(10);
+	const C = world.registerComponent({ data: Types.ref });
+	const e = world.createEntity();
+	world.addComponent(e, C);
+	C.fields.data[e] = { big: true };
+	world.destroyEntity(e);
+	assert.equal(C.fields.data[e], undefined);
+});
+
+test("registerComponent assigns incrementing ids", () => {
+	const world = new World(10);
+	const A = world.registerComponent({ x: Types.f32 });
+	const B = world.registerComponent({ x: Types.f32 });
+	assert.equal(A.id, 0);
+	assert.equal(B.id, 1);
+	assert.equal(world.components[1], B);
+});
+
+test("registerComponent allocates typed arrays sized to maxEntities", () => {
+	const world = new World(10);
+	const C = world.registerComponent({
+		a: Types.f32,
+		b: Types.f64,
+		c: Types.i32,
+		d: Types.u32,
+		e: Types.u16,
+		f: Types.u8,
+		g: Types.ref,
+	});
+	assert.ok(C.fields.a instanceof Float32Array);
+	assert.ok(C.fields.b instanceof Float64Array);
+	assert.ok(C.fields.c instanceof Int32Array);
+	assert.ok(C.fields.d instanceof Uint32Array);
+	assert.ok(C.fields.e instanceof Uint16Array);
+	assert.ok(C.fields.f instanceof Uint8Array);
+	assert.ok(Array.isArray(C.fields.g));
+	assert.equal(C.fields.a.length, 10);
+});
+
+test("registerComponent rejects invalid field types", () => {
+	const world = new World(10);
+	assert.throws(
+		() => world.registerComponent({ x: "f32" }),
+		/Invalid field constructor/,
+	);
+});
+
+test("registerComponent throws past the component limit", () => {
+	const world = new World(10, 32);
+	for (let i = 0; i < 32; i++) world.registerComponent({ x: Types.u8 });
+	assert.throws(
+		() => world.registerComponent({ x: Types.u8 }),
+		/Max components reached/,
+	);
+});
+
+test("components beyond the first mask word work", () => {
+	const world = new World(10, 64);
+	let last;
+	for (let i = 0; i < 40; i++)
+		last = world.registerComponent({ x: Types.u8 });
+	assert.equal(last.wordOffset, 1);
+	const e = world.createEntity();
+	world.addComponent(e, last);
+	assert.equal(world.hasComponent(e, last), true);
+});
+
+test("component bit 31 (sign bit) is handled correctly", () => {
+	const world = new World(10, 64);
+	let c;
+	for (let i = 0; i < 32; i++) c = world.registerComponent({ x: Types.u8 });
+	const e = world.createEntity();
+	world.addComponent(e, c);
+	assert.equal(world.hasComponent(e, c), true);
+	world.removeComponent(e, c);
+	assert.equal(world.hasComponent(e, c), false);
+});
+
+test("add/has/remove component", () => {
+	const world = new World(10);
+	const A = world.registerComponent({ x: Types.f32 });
+	const B = world.registerComponent({ x: Types.f32 });
+	const e = world.createEntity();
+	assert.equal(world.hasComponent(e, A), false);
+	world.addComponent(e, A);
+	assert.equal(world.hasComponent(e, A), true);
+	assert.equal(world.hasComponent(e, B), false);
+	world.removeComponent(e, A);
+	assert.equal(world.hasComponent(e, A), false);
+});
+
+test("components on one entity do not affect another", () => {
+	const world = new World(10);
+	const A = world.registerComponent({ x: Types.f32 });
+	const e1 = world.createEntity();
+	const e2 = world.createEntity();
+	world.addComponent(e1, A);
+	assert.equal(world.hasComponent(e2, A), false);
+});
+
+test("removeComponent clears ref fields but keeps numeric data", () => {
+	const world = new World(10);
+	const C = world.registerComponent({ n: Types.f32, r: Types.ref });
+	const e = world.createEntity();
+	world.addComponent(e, C);
+	C.fields.n[e] = 5;
+	C.fields.r[e] = {};
+	world.removeComponent(e, C);
+	assert.equal(C.fields.r[e], undefined);
+	assert.equal(C.fields.n[e], 5);
+});
+
+test("query returns entities that have every listed component", () => {
+	const world = new World(10);
+	const A = world.registerComponent({ x: Types.f32 });
+	const B = world.registerComponent({ x: Types.f32 });
+	const both = world.createEntity();
+	const onlyA = world.createEntity();
+	const onlyB = world.createEntity();
+	world.createEntity();
+	world.addComponent(both, A);
+	world.addComponent(both, B);
+	world.addComponent(onlyA, A);
+	world.addComponent(onlyB, B);
+
+	assert.deepEqual(world.query(A, B)(), [both]);
+	assert.deepEqual(world.query(A)(), [both, onlyA]);
+	assert.deepEqual(world.query(B)(), [both, onlyB]);
+});
+
+test("query handles components in different mask words", () => {
+	const world = new World(10, 64);
+	const first = world.registerComponent({ x: Types.u8 });
+	for (let i = 0; i < 39; i++) world.registerComponent({ x: Types.u8 });
+	const last = world.registerComponent({ x: Types.u8 });
+	assert.notEqual(first.wordOffset, last.wordOffset);
+
+	const both = world.createEntity();
+	const onlyLast = world.createEntity();
+	world.addComponent(both, first);
+	world.addComponent(both, last);
+	world.addComponent(onlyLast, last);
+
+	assert.deepEqual(world.query(first, last)(), [both]);
+	assert.deepEqual(world.query(last)(), [both, onlyLast]);
+});
+
+test("query reflects later changes when re-run", () => {
+	const world = new World(10);
+	const A = world.registerComponent({ x: Types.f32 });
+	const run = world.query(A);
+	const e = world.createEntity();
+	assert.deepEqual(run(), []);
+	world.addComponent(e, A);
+	assert.deepEqual(run(), [e]);
+	world.removeComponent(e, A);
+	assert.deepEqual(run(), []);
+});
+
+test("query excludes destroyed entities", () => {
+	const world = new World(10);
+	const A = world.registerComponent({ x: Types.f32 });
+	const a = world.createEntity();
+	const b = world.createEntity();
+	world.addComponent(a, A);
+	world.addComponent(b, A);
+	world.destroyEntity(a);
+	assert.deepEqual(world.query(A)(), [b]);
+});
+
+test("movement system updates only entities with Position and Velocity", () => {
+	const world = new World(10);
+	const Position = world.registerComponent({ x: Types.f32, y: Types.f32 });
+	const Velocity = world.registerComponent({ x: Types.f32, y: Types.f32 });
+	const moving = world.query(Position, Velocity);
+
+	const movement = (dt) => {
+		for (const e of moving()) {
+			Position.fields.x[e] += Velocity.fields.x[e] * dt;
+			Position.fields.y[e] += Velocity.fields.y[e] * dt;
+		}
+	};
+
+	const mover = world.createEntity();
+	world.addComponent(mover, Position);
+	world.addComponent(mover, Velocity);
+	Velocity.fields.x[mover] = 2;
+	Velocity.fields.y[mover] = -4;
+
+	const still = world.createEntity();
+	world.addComponent(still, Position);
+
+	movement(0.5);
+	movement(0.5);
+
+	assert.equal(Position.fields.x[mover], 2);
+	assert.equal(Position.fields.y[mover], -4);
+	assert.equal(Position.fields.x[still], 0);
+});
+
+test("system stops affecting an entity after a component is removed", () => {
+	const world = new World(10);
+	const Counter = world.registerComponent({ n: Types.u32 });
+	const counters = world.query(Counter);
+
+	const tick = () => {
+		for (const e of counters()) Counter.fields.n[e]++;
+	};
+
+	const e = world.createEntity();
+	world.addComponent(e, Counter);
+	tick();
+	world.removeComponent(e, Counter);
+	tick();
+	assert.equal(Counter.fields.n[e], 1);
+});
+
+test("system skips destroyed entities", () => {
+	const world = new World(10);
+	const Counter = world.registerComponent({ n: Types.u32 });
+	const counters = world.query(Counter);
+
+	const tick = () => {
+		for (const e of counters()) Counter.fields.n[e]++;
+	};
+
+	const a = world.createEntity();
+	const b = world.createEntity();
+	world.addComponent(a, Counter);
+	world.addComponent(b, Counter);
+	world.destroyEntity(a);
+	tick();
+	assert.equal(Counter.fields.n[a], 0);
+	assert.equal(Counter.fields.n[b], 1);
+});

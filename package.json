@@ -1,0 +1,29 @@
+{
+	"name": "aecs",
+	"version": "1.0.0",
+	"description": "Azurite's ECS architecture",
+	"keywords": [
+		"typescript",
+		"javascript",
+		"ecs",
+		"library"
+	],
+	"homepage": "https://github.com/azuritege/aecs#readme",
+	"bugs": {
+		"url": "https://github.com/azuritege/aecs/issues"
+	},
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/azuritege/aecs.git"
+	},
+	"license": "MIT",
+	"author": "fowlestota",
+	"type": "module",
+	"main": "./src/aecs.js",
+	"exports": {
+		".": "./src/aecs.js"
+	},
+	"scripts": {
+		"test": "node --test"
+	}
+}
