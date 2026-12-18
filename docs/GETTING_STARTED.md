@@ -19,6 +19,23 @@ const Velocity = world.registerComponent({ x: Types.f32, y: Types.f32 });
 
 The available types are `f32`, `f64`, `i32`, `u32`, `u16`, `u8`, and `ref`. Use `ref` for anything that isn't a number, like strings or objects. It's a normal JS array, and it gets cleared when the component is removed or the entity is destroyed.
 
+## Tags
+
+A tag is a data-less marker. Tags live in their own bitset, so they don't use up component ids. Their limit is the third `World` constructor argument, `maxTags` (default 256).
+
+```js
+const Player = world.registerTag();
+
+world.addTag(player, Player);
+world.hasTag(player, Player); // true
+world.removeTag(player, Player);
+
+// Tags and components can be mixed in one query.
+world.query(Position, Player)();
+```
+
+Destroying an entity clears its tags.
+
 ## Entities
 
 An entity is just a number. Create one, then add the components it needs and set its data.

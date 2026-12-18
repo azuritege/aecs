@@ -281,3 +281,40 @@ test("system skips destroyed entities", () => {
 	assert.equal(Counter.fields.n[a], 0);
 	assert.equal(Counter.fields.n[b], 1);
 });
+
+test("tags can be added, queried with components and removed", () => {
+	const world = new World(10);
+	const Pos = world.registerComponent({ x: Types.f32 });
+	const Player = world.registerTag();
+	const a = world.createEntity();
+	const b = world.createEntity();
+	world.addComponent(a, Pos);
+	world.addComponent(b, Pos);
+	world.addTag(b, Player);
+	assert.ok(world.hasTag(b, Player));
+	assert.ok(!world.hasTag(a, Player));
+	assert.deepEqual(world.query(Pos, Player)(), [b]);
+	assert.deepEqual(world.query(Player)(), [b]);
+	world.removeTag(b, Player);
+	assert.ok(!world.hasTag(b, Player));
+	assert.deepEqual(world.query(Player)(), []);
+});
+
+test("tags do not consume component ids", () => {
+	const world = new World(10, 32, 64);
+	for (let i = 0; i < 64; i++) world.registerTag();
+	for (let i = 0; i < 32; i++) world.registerComponent({});
+	assert.throws(() => world.registerTag(), /Max tags reached/);
+	assert.throws(() => world.registerComponent({}), /Max components reached/);
+});
+
+test("destroyEntity clears tags and recycled ids start clean", () => {
+	const world = new World(10);
+	const T = world.registerTag();
+	const e = world.createEntity();
+	world.addTag(e, T);
+	world.destroyEntity(e);
+	const e2 = world.createEntity();
+	assert.equal(e2, e);
+	assert.ok(!world.hasTag(e2, T));
+});

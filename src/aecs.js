@@ -14,10 +14,13 @@ export const Types = Object.freeze({
 });
 
 export class World {
-	constructor(maxEntities = 32768, maxComponents = 512) {
+	constructor(maxEntities = 32768, maxComponents = 512, maxTags = 256) {
 		this.maxEntities = maxEntities;
 		this.wordsPerEntity = Math.ceil(maxComponents / 32);
 		this.masks = new Uint32Array(maxEntities * this.wordsPerEntity);
+		this.tagWordsPerEntity = Math.ceil(maxTags / 32);
+		this.tagMasks = new Uint32Array(maxEntities * this.tagWordsPerEntity);
+		this.nextTagId = 0;
 
 		this.nextId = 0;
 		this.nextEntity = 0;
@@ -39,6 +42,11 @@ export class World {
 		const base = entity * this.wordsPerEntity;
 		for (let w = 0; w < this.wordsPerEntity; w++) {
 			this.masks[base + w] = 0;
+		}
+
+		const tagBase = entity * this.tagWordsPerEntity;
+		for (let w = 0; w < this.tagWordsPerEntity; w++) {
+			this.tagMasks[tagBase + w] = 0;
 		}
 
 		for (const component of this.components) {
@@ -69,9 +77,38 @@ export class World {
 			fields[fieldName] = new ArrayConstructor(this.maxEntities);
 		}
 
-		const component = { id, wordOffset, bitMask, fields };
+		const component = { kind: "component", id, wordOffset, bitMask, fields };
 		this.components[id] = component;
 		return component;
+	}
+
+	// A tag is a data-less marker stored in its own bitset, so it does not
+	// use up component ids.
+	registerTag() {
+		const id = this.nextTagId++;
+		const wordOffset = id >> 5;
+		if (wordOffset >= this.tagWordsPerEntity) {
+			throw new Error("Max tags reached");
+		}
+		return { kind: "tag", id, wordOffset, bitMask: 1 << (id & 31) };
+	}
+
+	addTag(entity, tag) {
+		this.tagMasks[entity * this.tagWordsPerEntity + tag.wordOffset] |=
+			tag.bitMask;
+	}
+
+	removeTag(entity, tag) {
+		this.tagMasks[entity * this.tagWordsPerEntity + tag.wordOffset] &=
+			~tag.bitMask;
+	}
+
+	hasTag(entity, tag) {
+		return (
+			(this.tagMasks[entity * this.tagWordsPerEntity + tag.wordOffset] &
+				tag.bitMask) !==
+			0
+		);
 	}
 
 	addComponent(entity, component) {
@@ -95,20 +132,33 @@ export class World {
 		return (this.masks[index] & component.bitMask) !== 0;
 	}
 
-	query(...components) {
-		const wordMap = new Map();
-		for (const comp of components) {
-			const current = wordMap.get(comp.wordOffset) || 0;
-			wordMap.set(comp.wordOffset, current | comp.bitMask);
-		}
-
-		const offsets = new Uint32Array(wordMap.keys());
-		const requiredMasks = new Uint32Array(wordMap.values());
+	query(...items) {
+		const build = (list) => {
+			const wordMap = new Map();
+			for (const item of list) {
+				wordMap.set(
+					item.wordOffset,
+					(wordMap.get(item.wordOffset) || 0) | item.bitMask,
+				);
+			}
+			return [
+				new Uint32Array(wordMap.keys()),
+				new Uint32Array(wordMap.values()),
+			];
+		};
+		const [offsets, requiredMasks] = build(
+			items.filter((i) => i.kind !== "tag"),
+		);
+		const [tagOffsets, requiredTagMasks] = build(
+			items.filter((i) => i.kind === "tag"),
+		);
 		const count = offsets.length;
+		const tagCount = tagOffsets.length;
 
 		return () => {
 			const results = [];
-			const { masks, wordsPerEntity, nextEntity } = this;
+			const { masks, wordsPerEntity, tagMasks, tagWordsPerEntity, nextEntity } =
+				this;
 
 			for (let entity = 0; entity < nextEntity; entity++) {
 				const base = entity * wordsPerEntity;
@@ -121,6 +171,19 @@ export class World {
 					) {
 						match = false;
 						break;
+					}
+				}
+
+				if (match && tagCount > 0) {
+					const tagBase = entity * tagWordsPerEntity;
+					for (let i = 0; i < tagCount; i++) {
+						if (
+							(tagMasks[tagBase + tagOffsets[i]] & requiredTagMasks[i]) !==
+							requiredTagMasks[i]
+						) {
+							match = false;
+							break;
+						}
 					}
 				}
 
