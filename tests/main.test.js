@@ -318,3 +318,66 @@ test("destroyEntity clears tags and recycled ids start clean", () => {
 	assert.equal(e2, e);
 	assert.ok(!world.hasTag(e2, T));
 });
+
+test("setParent links children and getParent/getChildren reflect it", () => {
+	const world = new World(10);
+	const p = world.createEntity();
+	const a = world.createEntity();
+	const b = world.createEntity();
+	assert.equal(world.getParent(a), -1);
+	world.setParent(a, p);
+	world.setParent(b, p);
+	assert.equal(world.getParent(a), p);
+	assert.deepEqual(world.getChildren(p), [a, b]);
+});
+
+test("reparenting and detaching update child lists", () => {
+	const world = new World(10);
+	const p1 = world.createEntity();
+	const p2 = world.createEntity();
+	const a = world.createEntity();
+	const b = world.createEntity();
+	const c = world.createEntity();
+	[a, b, c].forEach((e) => world.setParent(e, p1));
+	world.setParent(b, p2);
+	assert.deepEqual(world.getChildren(p1), [a, c]);
+	assert.deepEqual(world.getChildren(p2), [b]);
+	world.setParent(a, -1);
+	assert.deepEqual(world.getChildren(p1), [c]);
+	assert.equal(world.getParent(a), -1);
+});
+
+test("setParent rejects cycles", () => {
+	const world = new World(10);
+	const a = world.createEntity();
+	const b = world.createEntity();
+	const c = world.createEntity();
+	world.setParent(b, a);
+	world.setParent(c, b);
+	assert.throws(() => world.setParent(a, c), /Cannot parent/);
+	assert.throws(() => world.setParent(a, a), /Cannot parent/);
+	assert.ok(world.isDescendant(c, a));
+	assert.ok(!world.isDescendant(a, c));
+});
+
+test("destroyEntity destroys descendants and detaches from parent", () => {
+	const world = new World(10);
+	const Pos = world.registerComponent({ x: Types.f32 });
+	const root = world.createEntity();
+	const mid = world.createEntity();
+	const leaf = world.createEntity();
+	const other = world.createEntity();
+	world.setParent(mid, root);
+	world.setParent(leaf, mid);
+	world.setParent(other, root);
+	world.addComponent(leaf, Pos);
+	world.destroyEntity(mid);
+	assert.deepEqual(world.getChildren(root), [other]);
+	assert.ok(!world.hasComponent(leaf, Pos));
+	const recycled = [world.createEntity(), world.createEntity()].sort();
+	assert.deepEqual(recycled, [mid, leaf].sort());
+	for (const e of recycled) {
+		assert.equal(world.getParent(e), -1);
+		assert.deepEqual(world.getChildren(e), []);
+	}
+});

@@ -22,6 +22,11 @@ export class World {
 		this.tagMasks = new Uint32Array(maxEntities * this.tagWordsPerEntity);
 		this.nextTagId = 0;
 
+		this.parents = new Int32Array(maxEntities).fill(-1);
+		this.firstChildren = new Int32Array(maxEntities).fill(-1);
+		this.nextSiblings = new Int32Array(maxEntities).fill(-1);
+		this.prevSiblings = new Int32Array(maxEntities).fill(-1);
+
 		this.nextId = 0;
 		this.nextEntity = 0;
 		this.recycledEntities = [];
@@ -39,6 +44,27 @@ export class World {
 	}
 
 	destroyEntity(entity) {
+		this.setParent(entity, -1);
+
+		const stack = [entity];
+		while (stack.length > 0) {
+			const e = stack.pop();
+			for (
+				let c = this.firstChildren[e];
+				c !== -1;
+				c = this.nextSiblings[c]
+			) {
+				stack.push(c);
+			}
+			this.firstChildren[e] = -1;
+			this.parents[e] = -1;
+			this.nextSiblings[e] = -1;
+			this.prevSiblings[e] = -1;
+			this._destroyOne(e);
+		}
+	}
+
+	_destroyOne(entity) {
 		const base = entity * this.wordsPerEntity;
 		for (let w = 0; w < this.wordsPerEntity; w++) {
 			this.masks[base + w] = 0;
@@ -77,13 +103,76 @@ export class World {
 			fields[fieldName] = new ArrayConstructor(this.maxEntities);
 		}
 
-		const component = { kind: "component", id, wordOffset, bitMask, fields };
+		const component = {
+			kind: "component",
+			id,
+			wordOffset,
+			bitMask,
+			fields,
+		};
 		this.components[id] = component;
 		return component;
 	}
 
-	// A tag is a data-less marker stored in its own bitset, so it does not
-	// use up component ids.
+	setParent(entity, parent) {
+		if (parent !== -1) {
+			if (entity === parent || this.isDescendant(parent, entity)) {
+				throw new Error(
+					"Cannot parent an entity to itself or a descendant",
+				);
+			}
+		}
+		const old = this.parents[entity];
+		if (old === parent) return;
+
+		if (old !== -1) {
+			const prev = this.prevSiblings[entity];
+			const next = this.nextSiblings[entity];
+			if (prev !== -1) this.nextSiblings[prev] = next;
+			else this.firstChildren[old] = next;
+			if (next !== -1) this.prevSiblings[next] = prev;
+		}
+
+		this.parents[entity] = parent;
+		this.nextSiblings[entity] = -1;
+		this.prevSiblings[entity] = -1;
+
+		if (parent !== -1) {
+			let last = this.firstChildren[parent];
+			if (last === -1) {
+				this.firstChildren[parent] = entity;
+			} else {
+				while (this.nextSiblings[last] !== -1)
+					last = this.nextSiblings[last];
+				this.nextSiblings[last] = entity;
+				this.prevSiblings[entity] = last;
+			}
+		}
+	}
+
+	getParent(entity) {
+		return this.parents[entity];
+	}
+
+	getChildren(entity) {
+		const children = [];
+		for (
+			let c = this.firstChildren[entity];
+			c !== -1;
+			c = this.nextSiblings[c]
+		) {
+			children.push(c);
+		}
+		return children;
+	}
+
+	isDescendant(entity, ancestor) {
+		for (let p = this.parents[entity]; p !== -1; p = this.parents[p]) {
+			if (p === ancestor) return true;
+		}
+		return false;
+	}
+
 	registerTag() {
 		const id = this.nextTagId++;
 		const wordOffset = id >> 5;
@@ -157,8 +246,13 @@ export class World {
 
 		return () => {
 			const results = [];
-			const { masks, wordsPerEntity, tagMasks, tagWordsPerEntity, nextEntity } =
-				this;
+			const {
+				masks,
+				wordsPerEntity,
+				tagMasks,
+				tagWordsPerEntity,
+				nextEntity,
+			} = this;
 
 			for (let entity = 0; entity < nextEntity; entity++) {
 				const base = entity * wordsPerEntity;
@@ -178,7 +272,8 @@ export class World {
 					const tagBase = entity * tagWordsPerEntity;
 					for (let i = 0; i < tagCount; i++) {
 						if (
-							(tagMasks[tagBase + tagOffsets[i]] & requiredTagMasks[i]) !==
+							(tagMasks[tagBase + tagOffsets[i]] &
+								requiredTagMasks[i]) !==
 							requiredTagMasks[i]
 						) {
 							match = false;

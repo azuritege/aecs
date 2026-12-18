@@ -19,6 +19,20 @@ const Velocity = world.registerComponent({ x: Types.f32, y: Types.f32 });
 
 The available types are `f32`, `f64`, `i32`, `u32`, `u16`, `u8`, and `ref`. Use `ref` for anything that isn't a number, like strings or objects. It's a normal JS array, and it gets cleared when the component is removed or the entity is destroyed.
 
+## Hierarchy
+
+Entities can be arranged in a parent/child tree. Children are kept in the order they were attached.
+
+```js
+world.setParent(wheel, car);
+world.getParent(wheel);   // car (-1 if none)
+world.getChildren(car);   // [wheel]
+world.isDescendant(wheel, car); // true
+world.setParent(wheel, -1); // detach
+```
+
+Parenting an entity to itself or one of its descendants throws. Destroying an entity also destroys all of its descendants.
+
 ## Tags
 
 A tag is a data-less marker. Tags live in their own bitset, so they don't use up component ids. Their limit is the third `World` constructor argument, `maxTags` (default 256).
