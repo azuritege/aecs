@@ -426,7 +426,7 @@ test("destroyEntity frees the name for reuse", () => {
 	assert.equal(world.findEntity("p"), e);
 });
 
-test("World switches scenes and queries only see the current scene", () => {
+test("world switches scenes and queries only see the current scene", () => {
 	const world = new World(10);
 	const C = world.registerComponent({ x: Types.f32 });
 	const log = [];
@@ -462,4 +462,19 @@ test("World switches scenes and queries only see the current scene", () => {
 	assert.throws(() => world.removeScene("default"), /current/);
 	assert.equal(world.removeScene("level"), true);
 	assert.equal(world.createEntity(), b);
+});
+
+test("scenes can be renamed", () => {
+	const world = new World(10);
+	const level = world.createScene("level");
+	world.createScene("other");
+	world.renameScene("level", "stage");
+	assert.equal(level.name, "stage");
+	assert.equal(world.getScene("level"), null);
+	assert.equal(world.getScene("stage"), level);
+	world.switchScene("stage");
+	world.renameScene(world.scene, "final");
+	assert.equal(world.getScene("final"), level);
+	assert.throws(() => world.renameScene(level, "other"), /already exists/);
+	assert.throws(() => world.renameScene("nope", "x"), /Unknown scene/);
 });

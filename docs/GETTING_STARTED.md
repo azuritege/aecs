@@ -115,6 +115,7 @@ world.createEntity(otherScene);    // or pick a scene explicitly
 world.findEntity("boss", otherScene);
 world.getScene("default");         // a scene by name (null if unknown)
 world.removeScene("level1");       // destroys its entities; can't remove the current scene
+world.renameScene("level1", "forest"); // by name or scene object; throws if the name is taken
 ```
 
 `enter` and `exit` are optional. Switching to the current scene does nothing. Names are unique within a scene, and an entity can only be parented to one in the same scene. Entity ids are shared across scenes, so `maxEntities` is the total for the whole world. Run your systems every frame and they follow the switch.

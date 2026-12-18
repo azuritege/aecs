@@ -57,6 +57,25 @@ export class World {
 		return scene;
 	}
 
+	renameScene(scene, name) {
+		if (typeof scene === "string") {
+			const found = this.scenes.get(scene);
+			if (found === undefined) throw new Error(`Unknown scene "${scene}"`);
+			scene = found;
+		}
+		if (typeof name !== "string") {
+			throw new Error("Scene name must be a string");
+		}
+		if (name === scene.name) return scene;
+		if (this.scenes.has(name)) {
+			throw new Error(`Scene "${name}" already exists`);
+		}
+		this.scenes.delete(scene.name);
+		scene.name = name;
+		this.scenes.set(name, scene);
+		return scene;
+	}
+
 	getScene(name) {
 		return this.scenes.get(name) ?? null;
 	}
