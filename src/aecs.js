@@ -22,6 +22,9 @@ export class World {
 		this.tagMasks = new Uint32Array(maxEntities * this.tagWordsPerEntity);
 		this.nextTagId = 0;
 
+		this.names = new Array(maxEntities).fill(null);
+		this.entitiesByName = new Map();
+
 		this.parents = new Int32Array(maxEntities).fill(-1);
 		this.firstChildren = new Int32Array(maxEntities).fill(-1);
 		this.nextSiblings = new Int32Array(maxEntities).fill(-1);
@@ -65,6 +68,7 @@ export class World {
 	}
 
 	_destroyOne(entity) {
+		this.setName(entity, null);
 		const base = entity * this.wordsPerEntity;
 		for (let w = 0; w < this.wordsPerEntity; w++) {
 			this.masks[base + w] = 0;
@@ -148,6 +152,30 @@ export class World {
 				this.prevSiblings[entity] = last;
 			}
 		}
+	}
+
+	setName(entity, name) {
+		if (name === undefined) name = null;
+		if (name !== null && typeof name !== "string") {
+			throw new Error("Entity name must be a string or null");
+		}
+		const owner = name === null ? undefined : this.entitiesByName.get(name);
+		if (owner !== undefined && owner !== entity) {
+			throw new Error(`Entity name "${name}" is already in use`);
+		}
+		const old = this.names[entity];
+		if (old !== null) this.entitiesByName.delete(old);
+		this.names[entity] = name;
+		if (name !== null) this.entitiesByName.set(name, entity);
+	}
+
+	getName(entity) {
+		return this.names[entity];
+	}
+
+	findEntity(name) {
+		const entity = this.entitiesByName.get(name);
+		return entity === undefined ? -1 : entity;
 	}
 
 	getParent(entity) {

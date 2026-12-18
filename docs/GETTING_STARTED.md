@@ -19,6 +19,19 @@ const Velocity = world.registerComponent({ x: Types.f32, y: Types.f32 });
 
 The available types are `f32`, `f64`, `i32`, `u32`, `u16`, `u8`, and `ref`. Use `ref` for anything that isn't a number, like strings or objects. It's a normal JS array, and it gets cleared when the component is removed or the entity is destroyed.
 
+## Names
+
+An entity can have a name, which is a string that is unique within the world. Setting a name that another entity already uses throws.
+
+```js
+world.setName(player, "player");
+world.getName(player);        // "player" (null if unnamed)
+world.findEntity("player");   // player (-1 if not found)
+world.setName(player, null);  // clear
+```
+
+Destroying an entity frees its name.
+
 ## Hierarchy
 
 Entities can be arranged in a parent/child tree. Children are kept in the order they were attached.

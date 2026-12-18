@@ -381,3 +381,47 @@ test("destroyEntity destroys descendants and detaches from parent", () => {
 		assert.deepEqual(world.getChildren(e), []);
 	}
 });
+
+test("entities can be named and found by name", () => {
+	const world = new World(10);
+	const a = world.createEntity();
+	const b = world.createEntity();
+	assert.equal(world.getName(a), null);
+	world.setName(a, "player");
+	world.setName(b, "camera");
+	assert.equal(world.getName(a), "player");
+	assert.equal(world.findEntity("camera"), b);
+	assert.equal(world.findEntity("missing"), -1);
+});
+
+test("names are unique and can be renamed or cleared", () => {
+	const world = new World(10);
+	const a = world.createEntity();
+	const b = world.createEntity();
+	world.setName(a, "x");
+	assert.throws(() => world.setName(b, "x"), /already in use/);
+	world.setName(a, "x");
+	world.setName(a, "y");
+	assert.equal(world.findEntity("x"), -1);
+	world.setName(b, "x");
+	world.setName(a, null);
+	assert.equal(world.getName(a), null);
+	assert.equal(world.findEntity("y"), -1);
+	assert.throws(() => world.setName(a, 5), /must be a string/);
+});
+
+test("destroyEntity frees the name for reuse", () => {
+	const world = new World(10);
+	const parent = world.createEntity();
+	const child = world.createEntity();
+	world.setParent(child, parent);
+	world.setName(parent, "p");
+	world.setName(child, "c");
+	world.destroyEntity(parent);
+	assert.equal(world.findEntity("p"), -1);
+	assert.equal(world.findEntity("c"), -1);
+	const e = world.createEntity();
+	assert.equal(world.getName(e), null);
+	world.setName(e, "p");
+	assert.equal(world.findEntity("p"), e);
+});
