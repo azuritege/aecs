@@ -98,6 +98,27 @@ movement(1 / 60);
 
 Make the query once and call it every frame. It checks the entities each time you call it, so it always sees the latest components.
 
+## Scenes
+
+A `World` holds the components and tags, and its entities live in scenes. There is always one current scene, and a new world starts with one called `"default"`. Entities go into the current scene when you create them, and queries and `findEntity` only look at the current scene. Components and tags are shared by every scene.
+
+```js
+const level = world.createScene("level1", {
+	enter: (scene, from) => console.log("entered", scene.name, "from", from.name),
+	exit: (scene, to) => console.log("leaving", scene.name, "for", to.name),
+});
+
+world.switchScene("level1");
+world.scene;                       // the level1 scene
+const boss = world.createEntity(); // lives in level1
+world.createEntity(otherScene);    // or pick a scene explicitly
+world.findEntity("boss", otherScene);
+world.getScene("default");         // a scene by name (null if unknown)
+world.removeScene("level1");       // destroys its entities; can't remove the current scene
+```
+
+`enter` and `exit` are optional. Switching to the current scene does nothing. Names are unique within a scene, and an entity can only be parented to one in the same scene. Entity ids are shared across scenes, so `maxEntities` is the total for the whole world. Run your systems every frame and they follow the switch.
+
 ## Running the tests
 
 ```

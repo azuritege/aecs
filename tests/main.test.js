@@ -425,3 +425,41 @@ test("destroyEntity frees the name for reuse", () => {
 	world.setName(e, "p");
 	assert.equal(world.findEntity("p"), e);
 });
+
+test("World switches scenes and queries only see the current scene", () => {
+	const world = new World(10);
+	const C = world.registerComponent({ x: Types.f32 });
+	const log = [];
+	const menu = world.scene;
+	const level = world.createScene("level", {
+		enter: (s, from) => log.push(["enter", s.name, from.name]),
+		exit: (s, to) => log.push(["exit", s.name, to.name]),
+	});
+	const q = world.query(C);
+
+	const a = world.createEntity();
+	world.addComponent(a, C);
+	world.setName(a, "hero");
+
+	world.switchScene("level");
+	assert.equal(world.scene, level);
+	assert.deepEqual(q(), []);
+	const b = world.createEntity();
+	world.addComponent(b, C);
+	world.setName(b, "hero");
+	assert.deepEqual(q(), [b]);
+	assert.equal(world.findEntity("hero"), b);
+	assert.equal(world.findEntity("hero", menu), a);
+	assert.throws(() => world.setParent(a, b), /across scenes/);
+
+	world.switchScene("default");
+	assert.deepEqual(q(), [a]);
+	assert.deepEqual(log, [
+		["enter", "level", "default"],
+		["exit", "level", "default"],
+	]);
+	assert.throws(() => world.switchScene("nope"), /Unknown scene/);
+	assert.throws(() => world.removeScene("default"), /current/);
+	assert.equal(world.removeScene("level"), true);
+	assert.equal(world.createEntity(), b);
+});

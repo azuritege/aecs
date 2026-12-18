@@ -13,6 +13,15 @@ export const Types = Object.freeze({
 	ref: Array,
 });
 
+export class Scene {
+	constructor(id, name, hooks = {}) {
+		this.id = id;
+		this.name = name;
+		this.hooks = hooks;
+		this.entitiesByName = new Map();
+	}
+}
+
 export class World {
 	constructor(maxEntities = 32768, maxComponents = 512, maxTags = 256) {
 		this.maxEntities = maxEntities;
@@ -23,7 +32,10 @@ export class World {
 		this.nextTagId = 0;
 
 		this.names = new Array(maxEntities).fill(null);
-		this.entitiesByName = new Map();
+		this.entityScenes = new Int32Array(maxEntities).fill(-1);
+		this.scenes = new Map();
+		this.nextSceneId = 0;
+		this.scene = this.createScene("default");
 
 		this.parents = new Int32Array(maxEntities).fill(-1);
 		this.firstChildren = new Int32Array(maxEntities).fill(-1);
@@ -36,14 +48,60 @@ export class World {
 		this.components = [];
 	}
 
-	createEntity() {
+	createScene(name, hooks = {}) {
+		if (this.scenes.has(name)) {
+			throw new Error(`Scene "${name}" already exists`);
+		}
+		const scene = new Scene(this.nextSceneId++, name, hooks);
+		this.scenes.set(name, scene);
+		return scene;
+	}
+
+	getScene(name) {
+		return this.scenes.get(name) ?? null;
+	}
+
+	switchScene(name) {
+		const next = this.scenes.get(name);
+		if (next === undefined) throw new Error(`Unknown scene "${name}"`);
+		const prev = this.scene;
+		if (next === prev) return next;
+		if (prev.hooks.exit) prev.hooks.exit(prev, next);
+		this.scene = next;
+		if (next.hooks.enter) next.hooks.enter(next, prev);
+		return next;
+	}
+
+	removeScene(name) {
+		const scene = this.scenes.get(name);
+		if (scene === undefined) return false;
+		if (scene === this.scene) {
+			throw new Error("Cannot remove the current scene");
+		}
+		for (let e = 0; e < this.nextEntity; e++) {
+			if (this.entityScenes[e] === scene.id) this.destroyEntity(e);
+		}
+		return this.scenes.delete(name);
+	}
+
+	getEntityScene(entity) {
+		for (const scene of this.scenes.values()) {
+			if (scene.id === this.entityScenes[entity]) return scene;
+		}
+		return null;
+	}
+
+	createEntity(scene = this.scene) {
+		let entity;
 		if (this.recycledEntities.length > 0) {
-			return this.recycledEntities.pop();
-		}
-		if (this.nextEntity >= this.maxEntities) {
+			entity = this.recycledEntities.pop();
+		} else if (this.nextEntity >= this.maxEntities) {
 			throw new Error("Max entities reached");
+		} else {
+			entity = this.nextEntity++;
 		}
-		return this.nextEntity++;
+		this.entityScenes[entity] = scene.id;
+		return entity;
 	}
 
 	destroyEntity(entity) {
@@ -87,6 +145,7 @@ export class World {
 			}
 		}
 
+		this.entityScenes[entity] = -1;
 		this.recycledEntities.push(entity);
 	}
 
@@ -126,6 +185,12 @@ export class World {
 				);
 			}
 		}
+		if (
+			parent !== -1 &&
+			this.entityScenes[entity] !== this.entityScenes[parent]
+		) {
+			throw new Error("Cannot parent entities across scenes");
+		}
 		const old = this.parents[entity];
 		if (old === parent) return;
 
@@ -159,22 +224,24 @@ export class World {
 		if (name !== null && typeof name !== "string") {
 			throw new Error("Entity name must be a string or null");
 		}
-		const owner = name === null ? undefined : this.entitiesByName.get(name);
+		const scene = this.getEntityScene(entity);
+		const byName = scene.entitiesByName;
+		const owner = name === null ? undefined : byName.get(name);
 		if (owner !== undefined && owner !== entity) {
 			throw new Error(`Entity name "${name}" is already in use`);
 		}
 		const old = this.names[entity];
-		if (old !== null) this.entitiesByName.delete(old);
+		if (old !== null) byName.delete(old);
 		this.names[entity] = name;
-		if (name !== null) this.entitiesByName.set(name, entity);
+		if (name !== null) byName.set(name, entity);
 	}
 
 	getName(entity) {
 		return this.names[entity];
 	}
 
-	findEntity(name) {
-		const entity = this.entitiesByName.get(name);
+	findEntity(name, scene = this.scene) {
+		const entity = scene.entitiesByName.get(name);
 		return entity === undefined ? -1 : entity;
 	}
 
@@ -280,9 +347,12 @@ export class World {
 				tagMasks,
 				tagWordsPerEntity,
 				nextEntity,
+				entityScenes,
 			} = this;
+			const sceneId = this.scene.id;
 
 			for (let entity = 0; entity < nextEntity; entity++) {
+				if (entityScenes[entity] !== sceneId) continue;
 				const base = entity * wordsPerEntity;
 				let match = true;
 
