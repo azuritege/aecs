@@ -3,16 +3,6 @@
 	Made by FowlestOTA
 */
 
-export const Types = Object.freeze({
-	f32: Float32Array,
-	f64: Float64Array,
-	i32: Int32Array,
-	u32: Uint32Array,
-	u16: Uint16Array,
-	u8: Uint8Array,
-	ref: Array,
-});
-
 export class Scene {
 	constructor(id, name, hooks = {}) {
 		this.id = id;
@@ -34,6 +24,7 @@ export class World {
 		this.names = new Array(maxEntities).fill(null);
 		this.entityScenes = new Int32Array(maxEntities).fill(-1);
 		this.scenes = new Map();
+		this.scenesById = new Map();
 		this.nextSceneId = 0;
 		this.scene = this.createScene("default");
 
@@ -46,6 +37,22 @@ export class World {
 		this.nextEntity = 0;
 		this.recycledEntities = [];
 		this.components = [];
+		this.classComponents = new Map();
+		this.tagsByName = new Map();
+	}
+
+	_component(cls) {
+		const found = this.classComponents.get(cls);
+		return found === undefined ? this.registerComponent(cls) : found;
+	}
+
+	_tag(name) {
+		let tag = this.tagsByName.get(name);
+		if (tag === undefined) {
+			tag = this.registerTag();
+			this.tagsByName.set(name, tag);
+		}
+		return tag;
 	}
 
 	createScene(name, hooks = {}) {
@@ -54,13 +61,15 @@ export class World {
 		}
 		const scene = new Scene(this.nextSceneId++, name, hooks);
 		this.scenes.set(name, scene);
+		this.scenesById.set(scene.id, scene);
 		return scene;
 	}
 
 	renameScene(scene, name) {
 		if (typeof scene === "string") {
 			const found = this.scenes.get(scene);
-			if (found === undefined) throw new Error(`Unknown scene "${scene}"`);
+			if (found === undefined)
+				throw new Error(`Unknown scene "${scene}"`);
 			scene = found;
 		}
 		if (typeof name !== "string") {
@@ -100,14 +109,12 @@ export class World {
 		for (let e = 0; e < this.nextEntity; e++) {
 			if (this.entityScenes[e] === scene.id) this.destroyEntity(e);
 		}
+		this.scenesById.delete(scene.id);
 		return this.scenes.delete(name);
 	}
 
 	getEntityScene(entity) {
-		for (const scene of this.scenes.values()) {
-			if (scene.id === this.entityScenes[entity]) return scene;
-		}
-		return null;
+		return this.scenesById.get(this.entityScenes[entity]) ?? null;
 	}
 
 	createEntity(scene = this.scene) {
@@ -147,53 +154,49 @@ export class World {
 	_destroyOne(entity) {
 		this.setName(entity, null);
 		const base = entity * this.wordsPerEntity;
-		for (let w = 0; w < this.wordsPerEntity; w++) {
-			this.masks[base + w] = 0;
-		}
-
+		this.masks.fill(0, base, base + this.wordsPerEntity);
 		const tagBase = entity * this.tagWordsPerEntity;
-		for (let w = 0; w < this.tagWordsPerEntity; w++) {
-			this.tagMasks[tagBase + w] = 0;
-		}
+		this.tagMasks.fill(0, tagBase, tagBase + this.tagWordsPerEntity);
 
 		for (const component of this.components) {
-			for (const fieldArray of Object.values(component.fields)) {
-				if (Array.isArray(fieldArray)) {
-					fieldArray[entity] = undefined;
-				}
-			}
+			component.data[entity] = undefined;
 		}
 
 		this.entityScenes[entity] = -1;
 		this.recycledEntities.push(entity);
 	}
 
-	registerComponent(schema) {
+	registerComponent(cls) {
+		if (typeof cls !== "function") {
+			throw new Error("Components must be classes");
+		}
+		const existing = this.classComponents.get(cls);
+		if (existing !== undefined) return existing;
+
 		const id = this.nextId++;
 		const wordOffset = id >> 5;
-		const bitMask = 1 << (id & 31);
-
 		if (wordOffset >= this.wordsPerEntity) {
 			throw new Error("Max components reached");
 		}
-
-		const fields = {};
-		for (const [fieldName, ArrayConstructor] of Object.entries(schema)) {
-			if (typeof ArrayConstructor !== "function") {
-				throw new Error(`Invalid field constructor for "${fieldName}"`);
-			}
-			fields[fieldName] = new ArrayConstructor(this.maxEntities);
-		}
-
 		const component = {
 			kind: "component",
 			id,
 			wordOffset,
-			bitMask,
-			fields,
+			bitMask: 1 << (id & 31),
+			data: new Array(this.maxEntities),
 		};
 		this.components[id] = component;
+		this.classComponents.set(cls, component);
 		return component;
+	}
+
+	spawn(...parts) {
+		const entity = this.createEntity();
+		for (const part of parts) {
+			if (typeof part === "string") this.addTag(entity, part);
+			else this.addComponent(entity, part);
+		}
+		return entity;
 	}
 
 	setParent(entity, parent) {
@@ -296,17 +299,20 @@ export class World {
 		return { kind: "tag", id, wordOffset, bitMask: 1 << (id & 31) };
 	}
 
-	addTag(entity, tag) {
+	addTag(entity, name) {
+		const tag = this._tag(name);
 		this.tagMasks[entity * this.tagWordsPerEntity + tag.wordOffset] |=
 			tag.bitMask;
 	}
 
-	removeTag(entity, tag) {
+	removeTag(entity, name) {
+		const tag = this._tag(name);
 		this.tagMasks[entity * this.tagWordsPerEntity + tag.wordOffset] &=
 			~tag.bitMask;
 	}
 
-	hasTag(entity, tag) {
+	hasTag(entity, name) {
+		const tag = this._tag(name);
 		return (
 			(this.tagMasks[entity * this.tagWordsPerEntity + tag.wordOffset] &
 				tag.bitMask) !==
@@ -314,25 +320,34 @@ export class World {
 		);
 	}
 
-	addComponent(entity, component) {
-		const index = entity * this.wordsPerEntity + component.wordOffset;
-		this.masks[index] |= component.bitMask;
+	addComponent(entity, instance) {
+		const component = this._component(instance.constructor);
+		this.masks[entity * this.wordsPerEntity + component.wordOffset] |=
+			component.bitMask;
+		component.data[entity] = instance;
+		return instance;
 	}
 
-	removeComponent(entity, component) {
-		const index = entity * this.wordsPerEntity + component.wordOffset;
-		this.masks[index] &= ~component.bitMask;
-
-		for (const fieldArray of Object.values(component.fields)) {
-			if (Array.isArray(fieldArray)) {
-				fieldArray[entity] = undefined;
-			}
-		}
+	getComponent(entity, cls) {
+		return this.hasComponent(entity, cls)
+			? this._component(cls).data[entity]
+			: undefined;
 	}
 
-	hasComponent(entity, component) {
-		const index = entity * this.wordsPerEntity + component.wordOffset;
-		return (this.masks[index] & component.bitMask) !== 0;
+	removeComponent(entity, cls) {
+		const component = this._component(cls);
+		this.masks[entity * this.wordsPerEntity + component.wordOffset] &=
+			~component.bitMask;
+		component.data[entity] = undefined;
+	}
+
+	hasComponent(entity, cls) {
+		const component = this._component(cls);
+		return (
+			(this.masks[entity * this.wordsPerEntity + component.wordOffset] &
+				component.bitMask) !==
+			0
+		);
 	}
 
 	query(...items) {
@@ -349,59 +364,44 @@ export class World {
 				new Uint32Array(wordMap.values()),
 			];
 		};
-		const [offsets, requiredMasks] = build(
-			items.filter((i) => i.kind !== "tag"),
+		const matches = (masks, base, offsets, required) => {
+			for (let i = 0; i < offsets.length; i++) {
+				if ((masks[base + offsets[i]] & required[i]) !== required[i]) {
+					return false;
+				}
+			}
+			return true;
+		};
+		items = items.map((i) =>
+			typeof i === "string" ? this._tag(i) : this._component(i),
 		);
-		const [tagOffsets, requiredTagMasks] = build(
+		const comps = items.filter((i) => i.kind !== "tag");
+		const [offsets, required] = build(comps);
+		const [tagOffsets, requiredTags] = build(
 			items.filter((i) => i.kind === "tag"),
 		);
-		const count = offsets.length;
-		const tagCount = tagOffsets.length;
-
-		return () => {
+		const run = () => {
 			const results = [];
-			const {
-				masks,
-				wordsPerEntity,
-				tagMasks,
-				tagWordsPerEntity,
-				nextEntity,
-				entityScenes,
-			} = this;
-			const sceneId = this.scene.id;
-
-			for (let entity = 0; entity < nextEntity; entity++) {
-				if (entityScenes[entity] !== sceneId) continue;
-				const base = entity * wordsPerEntity;
-				let match = true;
-
-				for (let i = 0; i < count; i++) {
-					if (
-						(masks[base + offsets[i]] & requiredMasks[i]) !==
-						requiredMasks[i]
-					) {
-						match = false;
-						break;
-					}
-				}
-
-				if (match && tagCount > 0) {
-					const tagBase = entity * tagWordsPerEntity;
-					for (let i = 0; i < tagCount; i++) {
-						if (
-							(tagMasks[tagBase + tagOffsets[i]] &
-								requiredTagMasks[i]) !==
-							requiredTagMasks[i]
-						) {
-							match = false;
-							break;
-						}
-					}
-				}
-
-				if (match) results.push(entity);
-			}
+			for (const [e] of run) results.push(e);
 			return results;
 		};
+		run[Symbol.iterator] = function* () {
+			const sceneId = this.scene.id;
+			for (let e = 0; e < this.nextEntity; e++) {
+				if (
+					this.entityScenes[e] === sceneId &&
+					matches(this.masks, e * this.wordsPerEntity, offsets, required) &&
+					matches(
+						this.tagMasks,
+						e * this.tagWordsPerEntity,
+						tagOffsets,
+						requiredTags,
+					)
+				) {
+					yield [e, ...comps.map((c) => c.data[e])];
+				}
+			}
+		}.bind(this);
+		return run;
 	}
 }
